@@ -15,6 +15,7 @@ li{list-style:none;margin:6px 0}ul{padding:0}
 #depot{border:2px dashed #6c4cf5;border-radius:12px;padding:14px;margin:12px 0}
 #jugement{font-size:1.5rem;font-weight:700;min-height:2rem}
 @media(max-width:600px){h1{font-size:1.5rem}#paroles{font-size:1.4rem}canvas{height:200px!important}}
+#liste li{background:#1f1c30;border-radius:10px;padding:8px;margin:8px 0}#liste .stats{display:block;color:#a9a5c4;font-size:.85rem;margin-top:4px}
 canvas{width:100%;height:320px;background:#1f1c30;border-radius:12px}
 #paroles{font-size:1.8rem;min-height:9.5rem;margin:12px 0}#paroles div{min-height:2.4rem}
 #paroles div.suite{font-size:1.3rem;color:#8b87a8}#paroles div.courante{color:#ffd23f}#paroles div.compte{font-size:1.1rem;color:#3ddc84}
@@ -26,7 +27,8 @@ canvas{width:100%;height:320px;background:#1f1c30;border-radius:12px}
 <body>
 <main>
 <h1>🎤 Karaoké Juste</h1>
-<p><input id="pseudo" maxlength="20" placeholder="Ton pseudo"></p>
+<p><input id="pseudo" maxlength="20" placeholder="Ton pseudo"> <select id="diff" title="Difficulté"></select></p>
+<p id="diffinfo" class="aide"></p>
 <nav><button data-page="chanter" class="actif">Chanter</button><button data-page="biblio">Bibliothèque</button><button data-page="top">Les plus chantées</button></nav>
 <p id="mode" class="aide"></p>
 
@@ -54,7 +56,11 @@ canvas{width:100%;height:320px;background:#1f1c30;border-radius:12px}
 <h2>Classement de la chanson</h2><div id="classement" class="aide">Choisis une chanson.</div>
 <p class="aide">Mets un casque, sinon le micro entend la musique. L'octave est libre.</p>
 </section>
-<section id="p-biblio" hidden><h2>Bibliothèque</h2><p class="aide">Chansons avec vraies notes et classement.</p><ul id="liste"></ul></section>
+<section id="p-biblio" hidden><h2>Bibliothèque</h2>
+<p><input id="recherche" placeholder="Rechercher"> <select id="tri"><option value="titre">Tri : titre</option><option value="artiste">Tri : artiste</option><option value="facile">Tri : plus faciles d'abord</option><option value="dur">Tri : plus dures d'abord</option><option value="lent">Tri : plus lentes d'abord</option><option value="rapide">Tri : plus rapides d'abord</option><option value="etroit">Tri : étendue étroite d'abord</option><option value="large">Tri : étendue large d'abord</option><option value="court">Tri : plus courtes d'abord</option></select></p>
+<p><select id="fvit"><option value="">Toutes vitesses</option><option value="0">Lente</option><option value="1">Moyenne</option><option value="2">Rapide</option><option value="3">Très rapide</option></select>
+<select id="fet"><option value="">Toutes étendues</option><option value="0">Étroite (≤ 7 demi-tons)</option><option value="1">Moyenne (8 à 12)</option><option value="2">Large (13 et plus)</option></select></p>
+<ul id="liste"></ul></section>
 <section id="p-top" hidden><h2>Les plus chantées</h2><div id="populaires"></div></section>
 </main>
 <script>
@@ -158,6 +164,55 @@ function vue(lignes,t){
   return {courante,suite,compte:attente>0?Math.ceil(attente):0};
 }
 
+// Difficultés : marge de justesse (en demi-tons) pour entrer dans le vert / y rester
+const DIFFS={
+  facile:{nom:'Facile',entree:1.1,sortie:1.35,mult:.6},
+  normal:{nom:'Normal',entree:.7,sortie:.9,mult:.8},
+  difficile:{nom:'Difficile',entree:.45,sortie:.6,mult:.9},
+  expert:{nom:'Expert',entree:.3,sortie:.4,mult:1}
+};
+const NOTES_NOMS=['Do','Do#','Ré','Ré#','Mi','Fa','Fa#','Sol','Sol#','La','La#','Si'];
+const nomNote=m=>NOTES_NOMS[((m%12)+12)%12]+(Math.floor(m/12)-1);
+const VITESSES=['Lente','Moyenne','Rapide','Très rapide'],ETENDUES=['Étroite','Moyenne','Large'];
+
+// Statistiques d'une chanson à partir de ses notes
+function analyser(notes){
+  const n=notes.filter(x=>!x.libre).sort((a,b)=>a.t-b.t);
+  if(n.length<2)return null;
+  const m=n.map(x=>x.midi);
+  const bas=Math.min(...m),haut=Math.max(...m),etendue=haut-bas;
+  const fin=Math.max(...n.map(x=>x.t+x.d)),duree=fin-n[0].t;
+  // temps actif : les silences de plus d'1,5 s ne comptent pas
+  let pauses=0,saut=0;
+  for(let i=1;i<n.length;i++){
+    const trou=n[i].t-(n[i-1].t+n[i-1].d);
+    if(trou>1.5)pauses+=trou-1.5;
+    if(trou<1)saut=Math.max(saut,Math.abs(m[i]-m[i-1]));
+  }
+  const vitesse=n.length/Math.max(duree-pauses,1);
+  const v=vitesse<2?0:vitesse<3.5?1:vitesse<5?2:3,e=etendue<=7?0:etendue<=12?1:2;
+  const note=.4*Math.min(1,vitesse/6)+.35*Math.min(1,etendue/18)+.25*Math.min(1,saut/12);
+  return {etendue,bas,haut,vitesse,saut,duree,notes:n.length,v,e,etoiles:1+Math.round(note*4),note};
+}
+const etoiles=k=>'★'.repeat(k)+'☆'.repeat(5-k);
+const dureeTexte=s=>Math.floor(s/60)+':'+String(Math.round(s%60)).padStart(2,'0');
+const TRIS={
+  titre:(a,b)=>a.c.titre.localeCompare(b.c.titre),
+  artiste:(a,b)=>(a.c.artiste||'').localeCompare(b.c.artiste||''),
+  facile:(a,b)=>(a.st?a.st.note:9)-(b.st?b.st.note:9),
+  dur:(a,b)=>(b.st?b.st.note:-1)-(a.st?a.st.note:-1),
+  lent:(a,b)=>(a.st?a.st.vitesse:99)-(b.st?b.st.vitesse:99),
+  rapide:(a,b)=>(b.st?b.st.vitesse:-1)-(a.st?a.st.vitesse:-1),
+  etroit:(a,b)=>(a.st?a.st.etendue:99)-(b.st?b.st.etendue:99),
+  large:(a,b)=>(b.st?b.st.etendue:-1)-(a.st?a.st.etendue:-1),
+  court:(a,b)=>(a.st?a.st.duree:9e9)-(b.st?b.st.duree:9e9)
+};
+function filtrer(liste,{texte='',vit='',et='',tri='titre'}){
+  const q=texte.trim().toLowerCase();
+  return liste.filter(x=>(!q||(x.c.titre+' '+(x.c.artiste||'')).toLowerCase().includes(q))
+    &&(vit===''||(x.st&&x.st.v===+vit))&&(et===''||(x.st&&x.st.e===+et))).sort(TRIS[tri]||TRIS.titre);
+}
+
 // --- réglages en ligne : à remplir pour partager entre potes (voir GUIDE) ---
 const SUPABASE_URL='https://mhxdvewzlzsoetswzcer.supabase.co';
 const SUPABASE_CLE='sb_publishable_QIF6Oat_WW5YbHM2imhv3g_CNjAVUwi'; // clé publique « publishable » ou « anon », jamais la clé secrète
@@ -243,7 +298,7 @@ function creerStockage(url,cle){
     };
     return {
       enLigne:true,
-      chansons:()=>appel('chansons?select=video_id,titre,artiste&order=titre&limit=1000'),
+      chansons:()=>appel('chansons?select=video_id,titre,artiste,txt&order=titre&limit=300'),
       chanson:async id=>(await appel('chansons?video_id=eq.'+id))[0],
       ajouter:c=>appel('chansons?on_conflict=video_id',{method:'POST',headers:{Prefer:'resolution=merge-duplicates'},body:JSON.stringify(c)}),
       decaler:(id,v)=>appel('chansons?video_id=eq.'+id,{method:'PATCH',body:JSON.stringify({decalage:v})}),
@@ -296,8 +351,9 @@ async function terminer(complet){
   let resultat=null;
   if(p.arbitre){
     const b=p.arbitre.bilan();
+    b.score=Math.round(b.score*p.diff.mult);
     complet=complet&&b.fini;
-    v.textContent='Rang '+b.rang+' · '+b.score.toLocaleString('fr-BE')+' pts';
+    v.textContent='Rang '+b.rang+' · '+b.score.toLocaleString('fr-BE')+' pts · '+p.diff.nom;
     $('score').textContent='Précision '+b.precision+' % · combo max '+b.comboMax+' · meilleure série '+p.serieMax.toFixed(1)+' s';
     if(complet&&!p.triche)resultat=b;
   }else{
@@ -308,7 +364,7 @@ async function terminer(complet){
   if(!p.pseudo){$('jugement').textContent='Entre un pseudo pour enregistrer tes parties';return;}
   try{
     await base.jouer({video_id:p.id,titre:p.titre.slice(0,200),pseudo:p.pseudo,score:resultat?resultat.score:null,
-      precision:resultat?resultat.precision:null,rang:resultat?resultat.rang:null,combo:resultat?resultat.comboMax:null,serie:Math.round(p.serieMax*10)/10});
+      precision:resultat?resultat.precision:null,rang:resultat?resultat.rang+' · '+p.diff.nom:null,combo:resultat?resultat.comboMax:null,serie:Math.round(p.serieMax*10)/10});
     $('jugement').textContent=resultat?'Score enregistré ✔':p.arbitre?'Partie comptée, score non classé (arrêt avant la fin ou saut dans la vidéo)':'Partie comptée';
     classement(p.id);
   }catch(e){$('jugement').textContent='Score non enregistré : '+e.message;}
@@ -364,7 +420,7 @@ async function demarrer(){
   debut=ctx.currentTime;
   const buf=new Float32Array(ana.fftSize),lisser=creerLisseur();
   const p=partie={id:idCourant(),titre:titreCourant(),pseudo:pseudo(),arbitre:notes.length?creerArbitre(notes):null,
-    chante:0,tenu:0,serie:0,serieMax:0,triche:false,bon:false,recent:[]};
+    chante:0,tenu:0,serie:0,serieMax:0,triche:false,bon:false,recent:[],diff:DIFFS[$('diff').value]||DIFFS.normal};
   let avant=null,parti=false;
   (function boucle(){
     const t=video?yt.getCurrentTime()-decalage:audio?audio.currentTime:ctx.currentTime-debut;
@@ -402,14 +458,14 @@ function dessiner(p,t,tv,notes,voix,dt){
     if(jugee){
       const e=ecart(voix,note.midi);
       // marge un peu plus large pour sortir du vert que pour y entrer
-      juste=Math.abs(e)<=(p.bon?.85:.65);
+      juste=Math.abs(e)<=(p.bon?p.diff.sortie:p.diff.entree);
       texte=juste?'Juste ✔':e>0?'Trop haut ⬇':'Trop bas ⬆';
       traces.push({t:tv,m:note.midi+e,couleur:juste?'#3ddc84':'#ff6b6b'});
     }else if(!notes.length){
       // mode libre : on juge la stabilité de la note, pas la mélodie
       p.recent=p.recent.filter(r=>t-r.t<.35&&t>=r.t);p.recent.push({t,m:voix});
       const v=p.recent.map(r=>r.m);
-      juste=t-p.recent[0].t>.2&&Math.max(...v)-Math.min(...v)<(p.bon?.9:.6);
+      juste=t-p.recent[0].t>.2&&Math.max(...v)-Math.min(...v)<(p.bon?p.diff.sortie:p.diff.entree)*1.1;
       if(juste)p.tenu+=dt;
       const m=Math.round(voix);
       texte=NOMS[((m%12)+12)%12]+(juste?' tenue ✔':' …');
@@ -423,13 +479,18 @@ function dessiner(p,t,tv,notes,voix,dt){
     p.serie=juste?p.serie+dt:p.trou>.25?0:p.serie;p.serieMax=Math.max(p.serieMax,p.serie);
   }
   traces=traces.filter(q=>t-q.t<2);
-  for(const q of traces){g.fillStyle=q.couleur;g.beginPath();g.arc(x(q.t),y(q.m),4,0,7);g.fill();}
+  const rayon=Math.max(4,p.diff.entree*18);
+  g.globalAlpha=.55;
+  for(const q of traces){g.fillStyle=q.couleur;g.beginPath();g.arc(x(q.t),y(q.m),rayon,0,7);g.fill();}
+  g.globalAlpha=1;
+  const dern=traces[traces.length-1];
+  if(dern){g.strokeStyle='#fff';g.lineWidth=2;g.beginPath();g.arc(x(dern.t),y(dern.m),rayon,0,7);g.stroke();}
   if(texte){$('verdict').textContent=texte;$('verdict').style.color=couleur;}
   if(p.arbitre){
     if(jugee)p.arbitre.noter(note,dt,juste);
     const j=p.arbitre.cloturer(tv);if(j)$('jugement').textContent=j;
     const b=p.arbitre.bilan();
-    $('score').textContent=b.score.toLocaleString('fr-BE')+' pts · '+b.precision+' % · combo x'+b.combo+' · série '+p.serie.toFixed(1)+' s';
+    $('score').textContent=Math.round(b.score*p.diff.mult).toLocaleString('fr-BE')+' pts · '+b.precision+' % · combo x'+b.combo+' · série '+p.serie.toFixed(1)+' s';
   }else $('score').textContent='Mode libre · série '+p.serie.toFixed(1)+' s';
   afficher(t,notes,notes.find(n=>t>=n.t&&t<n.t+n.d));
 }
@@ -521,13 +582,25 @@ function ouvrir(id){
   $('lien').value='https://youtu.be/'+id;$('charger').onclick();
 }
 function bouton(texte,id){const b=document.createElement('button');b.textContent=texte;b.onclick=()=>ouvrir(id);return b;}
+let biblio=[];
+function afficherBiblio(){
+  const l=filtrer(biblio,{texte:$('recherche').value,vit:$('fvit').value,et:$('fet').value,tri:$('tri').value});
+  $('liste').replaceChildren(...l.map(x=>{
+    const li=document.createElement('li'),c=x.c,st=x.st;
+    li.append(bouton((c.artiste?c.artiste+' – ':'')+c.titre,c.video_id));
+    const d=document.createElement('span');d.className='stats';
+    d.textContent=st?etoiles(st.etoiles)+' · '+VITESSES[st.v]+' ('+st.vitesse.toFixed(1).replace('.',',')+' notes/s) · étendue '+ETENDUES[st.e]+' ('+st.etendue+' demi-tons, '+nomNote(st.bas)+' à '+nomNote(st.haut)+') · plus grand saut '+st.saut+' · '+dureeTexte(st.duree):'Notes illisibles';
+    li.append(d);return li;
+  }));
+  if(!l.length)$('liste').textContent=biblio.length?'Aucune chanson ne correspond.':'Vide pour le moment : ajoute un fichier .txt.';
+}
 async function bibliotheque(){
   try{
-    const l=await base.chansons();
-    $('liste').replaceChildren(...l.map(c=>{const li=document.createElement('li');li.append(bouton((c.artiste?c.artiste+' – ':'')+c.titre,c.video_id));return li;}));
-    if(!l.length)$('liste').textContent='Vide pour le moment : ajoute un fichier .txt.';
+    biblio=(await base.chansons()).map(c=>{let st=null;try{st=analyser(lireUltraStar(c.txt));}catch(e){}return {c,st};});
+    afficherBiblio();
   }catch(e){$('liste').textContent=e.message;}
 }
+for(const k of ['recherche','tri','fvit','fet'])$(k).oninput=afficherBiblio;
 async function populaires(){
   try{
     const l=await base.populaires(),z=$('populaires');
@@ -537,6 +610,12 @@ async function populaires(){
     z.replaceChildren(t);
   }catch(e){$('populaires').textContent=e.message;}
 }
+for(const [k,d] of Object.entries(DIFFS)){const o=document.createElement('option');o.value=k;o.textContent=d.nom;$('diff').append(o);}
+$('diff').value='normal';
+const infoDiff=()=>{const d=DIFFS[$('diff').value];$('diffinfo').textContent='Marge de justesse : ±'+Math.round(d.entree*100)+' cents · score maximum '+Math.round(d.mult*100)+' % (le curseur de ta voix est plus gros en facile)';};
+$('diff').onchange=()=>{infoDiff();try{localStorage.setItem('kj_diff',$('diff').value);}catch(e){}};
+try{const dd=localStorage.getItem('kj_diff');if(DIFFS[dd])$('diff').value=dd;}catch(e){}
+infoDiff();
 try{$('pseudo').value=localStorage.getItem('kj_pseudo')||'';$('latence').value=localStorage.getItem('kj_latence')||150;}catch(e){}
 $('pseudo').oninput=()=>{try{localStorage.setItem('kj_pseudo',$('pseudo').value);}catch(e){}if(partie)partie.pseudo=pseudo();};
 $('latence').oninput=()=>{$('latv').textContent=$('latence').value+' ms';try{localStorage.setItem('kj_latence',$('latence').value);}catch(e){}};
