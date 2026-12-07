@@ -16,6 +16,7 @@ li{list-style:none;margin:6px 0}ul{padding:0}
 #jugement{font-size:1.5rem;font-weight:700;min-height:2rem}
 @media(max-width:600px){h1{font-size:1.5rem}#paroles{font-size:1.4rem}canvas{height:200px!important}}
 #liste li{background:#1f1c30;border-radius:10px;padding:8px;margin:8px 0}#liste .stats{display:block;color:#a9a5c4;font-size:.85rem;margin-top:4px}
+#niveau{position:relative;height:8px;background:#2c2844;border-radius:4px;max-width:360px;margin:4px auto 10px;overflow:hidden}#barre{display:block;height:100%;width:0;background:#3ddc84}#marque{position:absolute;top:0;bottom:0;width:2px;background:#fff}
 canvas{width:100%;height:320px;background:#1f1c30;border-radius:12px}
 #paroles{font-size:1.8rem;min-height:9.5rem;margin:12px 0}#paroles div{min-height:2.4rem}
 #paroles div.suite{font-size:1.3rem;color:#8b87a8}#paroles div.courante{color:#ffd23f}#paroles div.compte{font-size:1.1rem;color:#3ddc84}
@@ -29,6 +30,8 @@ canvas{width:100%;height:320px;background:#1f1c30;border-radius:12px}
 <h1>🎤 Karaoké Juste</h1>
 <p><input id="pseudo" maxlength="20" placeholder="Ton pseudo"> <select id="diff" title="Difficulté"></select></p>
 <p id="diffinfo" class="aide"></p>
+<p class="aide"><label><input type="checkbox" id="hp"> Haut-parleur (sans casque)</label> · Sensibilité du micro <input type="range" id="seuil" min="5" max="150" value="10" style="width:120px"></p>
+<div id="niveau" title="Niveau du micro (trait blanc : seuil)"><i id="barre"></i><b id="marque"></b></div>
 <nav><button data-page="chanter" class="actif">Chanter</button><button data-page="biblio">Bibliothèque</button><button data-page="top">Les plus chantées</button></nav>
 <p id="mode" class="aide"></p>
 
@@ -54,7 +57,7 @@ canvas{width:100%;height:320px;background:#1f1c30;border-radius:12px}
 <input type="file" id="import" multiple accept=".txt,audio/*,video/mp4"><div id="rapport" class="aide"></div></div>
 <p class="aide">Réglage micro (retard compensé) : <input id="latence" type="range" min="0" max="500" step="10" value="150"> <span id="latv">150 ms</span></p>
 <h2>Classement de la chanson</h2><div id="classement" class="aide">Choisis une chanson.</div>
-<p class="aide">Mets un casque, sinon le micro entend la musique. L'octave est libre.</p>
+<p class="aide">Avec un casque, c'est le plus fiable. Sans casque, coche « Haut-parleur » : le micro peut quand même entendre la musique et fausser le score. L'octave est libre.</p>
 </section>
 <section id="p-biblio" hidden><h2>Bibliothèque</h2>
 <p><input id="recherche" placeholder="Rechercher"> <select id="tri"><option value="titre">Tri : titre</option><option value="artiste">Tri : artiste</option><option value="facile">Tri : plus faciles d'abord</option><option value="dur">Tri : plus dures d'abord</option><option value="lent">Tri : plus lentes d'abord</option><option value="rapide">Tri : plus rapides d'abord</option><option value="etroit">Tri : étendue étroite d'abord</option><option value="large">Tri : étendue large d'abord</option><option value="court">Tri : plus courtes d'abord</option></select></p>
@@ -70,9 +73,9 @@ const versMidi=f=>69+12*Math.log2(f/440);
 const versHz=m=>440*Math.pow(2,(m-69)/12);
 
 // Détection de hauteur (algorithme YIN)
-function hauteur(buf,sr){
+function hauteur(buf,sr,seuil=0.01){
   let e=0;for(const v of buf)e+=v*v;
-  if(Math.sqrt(e/buf.length)<0.01)return null;
+  if(Math.sqrt(e/buf.length)<seuil)return null;
   const max=Math.min(Math.floor(sr/70),buf.length>>1),min=Math.floor(sr/1100),n=buf.length-max;
   const d=new Float32Array(max+1);d[0]=1;let somme=0;
   for(let t=1;t<=max;t++){
@@ -393,7 +396,7 @@ async function demarrer(){
   const moi=session,choix=$('chanson').value;
   traces=[];partie=null;$('score').textContent='';$('jugement').textContent='';$('paroles').textContent='';
   try{
-    const f=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    const f=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:$('hp').checked,noiseSuppression:$('hp').checked,autoGainControl:false}});
     if(moi!==session){f.getTracks().forEach(p=>p.stop());return;}
     flux=f;
   }catch(e){$('verdict').textContent='Micro inaccessible : autorisez-le dans le navigateur';return;}
@@ -431,7 +434,10 @@ async function demarrer(){
     if(video&&parti&&(t<avant-1||t>avant+2.5)){p.triche=true;traces=[];}
     const dt=joue?Math.max(0,Math.min(t-avant,.3)):0;avant=t;
     ana.getFloatTimeDomainData(buf);
-    const f=hauteur(buf,ctx.sampleRate);
+    let e2=0;for(const x of buf)e2+=x*x;
+    const niveau=Math.sqrt(e2/buf.length),seuil=$('seuil').value/1000;
+    $('barre').style.width=Math.min(100,niveau/.15*100)+'%';
+    const f=hauteur(buf,ctx.sampleRate,seuil);
     const tv=t-$('latence').value/1000; // la voix mesurée a été chantée un peu plus tôt
     const voix=lisser(ctx.currentTime,f?versMidi(f):null);
     dessiner(p,t,tv,notes,voix,dt);
@@ -616,6 +622,15 @@ const infoDiff=()=>{const d=DIFFS[$('diff').value];$('diffinfo').textContent='Ma
 $('diff').onchange=()=>{infoDiff();try{localStorage.setItem('kj_diff',$('diff').value);}catch(e){}};
 try{const dd=localStorage.getItem('kj_diff');if(DIFFS[dd])$('diff').value=dd;}catch(e){}
 infoDiff();
+const marquer=()=>{$('marque').style.left=($('seuil').value/150*100)+'%';};
+$('seuil').oninput=()=>{marquer();try{localStorage.setItem('kj_seuil',$('seuil').value);}catch(e){}};
+$('hp').onchange=()=>{ // le haut-parleur renvoie la musique dans le micro : seuil plus haut par défaut
+  $('seuil').value=$('hp').checked?35:10;$('seuil').oninput();
+  try{localStorage.setItem('kj_hp',$('hp').checked?'1':'0');}catch(e){}
+  $('etat').textContent=$('hp').checked?'Haut-parleur : baisse un peu le volume, approche le micro et règle le seuil pour que la barre ne dépasse le trait que quand tu chantes.':'';
+};
+try{if(localStorage.getItem('kj_hp')==='1')$('hp').checked=true;const sv=localStorage.getItem('kj_seuil');if(sv)$('seuil').value=sv;}catch(e){}
+marquer();
 try{$('pseudo').value=localStorage.getItem('kj_pseudo')||'';$('latence').value=localStorage.getItem('kj_latence')||150;}catch(e){}
 $('pseudo').oninput=()=>{try{localStorage.setItem('kj_pseudo',$('pseudo').value);}catch(e){}if(partie)partie.pseudo=pseudo();};
 $('latence').oninput=()=>{$('latv').textContent=$('latence').value+' ms';try{localStorage.setItem('kj_latence',$('latence').value);}catch(e){}};
