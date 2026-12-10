@@ -14,12 +14,12 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px so
 li{list-style:none;margin:6px 0}ul{padding:0}
 #depot{border:2px dashed #6c4cf5;border-radius:12px;padding:14px;margin:12px 0}
 #jugement{font-size:1.5rem;font-weight:700;min-height:2rem}
-@media(max-width:600px){h1{font-size:1.5rem}#paroles{font-size:1.4rem}canvas{height:200px!important}}
+@media(max-width:600px){h1{font-size:1.5rem}#paroles{font-size:1.4rem}}
 #liste li{background:#1f1c30;border-radius:10px;padding:8px;margin:8px 0}#liste .stats{display:block;color:#a9a5c4;font-size:.85rem;margin-top:4px}
 #niveau{position:relative;height:8px;background:#2c2844;border-radius:4px;max-width:360px;margin:4px auto 10px;overflow:hidden}#barre{display:block;height:100%;width:0;background:#3ddc84}#marque{position:absolute;top:0;bottom:0;width:2px;background:#fff}
 #multi{background:#1f1c30;border-radius:10px;padding:8px;margin:8px 0;font-weight:600}#multi:empty{display:none}
 #duo-joueurs li{background:#1f1c30;border-radius:10px;padding:8px}
-canvas{width:100%;height:320px;background:#1f1c30;border-radius:12px}
+canvas{width:100%;height:auto;aspect-ratio:900/320;background:#1f1c30;border-radius:12px}
 #paroles{font-size:1.8rem;min-height:9.5rem;margin:12px 0}#paroles div{min-height:2.4rem}
 #paroles div.suite{font-size:1.3rem;color:#8b87a8}#paroles div.courante{color:#ffd23f}#paroles div.compte{font-size:1.1rem;color:#3ddc84}
 #paroles span{color:#8b87a8}#paroles span.fait{color:#fff}#paroles span.actif{color:#ffd23f}
@@ -195,6 +195,7 @@ const DIFFS={
   difficile:{nom:'Difficile',entree:.45,sortie:.6,mult:.9},
   expert:{nom:'Expert',entree:.3,sortie:.4,mult:1}
 };
+const NATURELLES=new Set([0,2,4,5,7,9,11]);
 const NOTES_NOMS=['Do','Do#','Ré','Ré#','Mi','Fa','Fa#','Sol','Sol#','La','La#','Si'];
 const nomNote=m=>NOTES_NOMS[((m%12)+12)%12]+(Math.floor(m/12)-1);
 const VITESSES=['Lente','Moyenne','Rapide','Très rapide'],ETENDUES=['Étroite','Moyenne','Large'];
@@ -509,11 +510,27 @@ function dessiner(p,t,tv,notes,voix,dt){
   g.clearRect(0,0,900,320);
   p.dernierTrace=null;
   const note=notes.find(n=>tv>=n.t&&tv<n.t+n.d);
-  const proche=note||notes.find(n=>n.t>tv)||notes[notes.length-1];
-  const centre=proche?proche.midi:(voix?Math.round(voix):62);
-  const y=m=>160-(m-centre)*18,x=s=>250+(s-t)*130;
+  // échelle verticale : toute l'étendue de la chanson reste à l'écran, sans recentrage
+  if(notes.length&&p.bas===undefined){const m=notes.filter(n=>!n.libre).map(n=>n.midi);p.bas=Math.min(...m);p.haut=Math.max(...m);}
+  let centre,pps=18;
+  if(notes.length&&isFinite(p.bas)){centre=(p.bas+p.haut)/2;pps=Math.min(18,296/(p.haut-p.bas+4));}
+  else{ // mode libre : la vue suit doucement la voix
+    if(voix!==null)p.centreLibre=p.centreLibre==null?voix:p.centreLibre*.95+voix*.05;
+    centre=Math.round(p.centreLibre==null?62:p.centreLibre);
+  }
+  const y=m=>160-(m-centre)*pps,x=s=>250+(s-t)*130;
+  const k=Math.max(1,Math.min(2.2,900/(c.clientWidth||900))),larg=58*k; // la grille reste lisible quand le graphique est réduit
+  // lignes de notes : une par note naturelle, plus marquée à chaque Do (début d'octave)
+  const bas=Math.floor(centre-160/pps)-1,haut=Math.ceil(centre+160/pps)+1;
+  g.lineWidth=1;
+  for(let m=bas;m<=haut;m++){
+    const pc=((m%12)+12)%12;if(!NATURELLES.has(pc))continue;
+    g.strokeStyle=pc===0?'rgba(255,255,255,.25)':'rgba(255,255,255,.07)';
+    g.beginPath();g.moveTo(larg,Math.round(y(m))+.5);g.lineTo(900,Math.round(y(m))+.5);g.stroke();
+  }
+  const hb=Math.max(6,pps*.8);
   g.fillStyle='#6c4cf5';
-  for(const n of notes)g.fillRect(x(n.t),y(n.midi)-7,n.d*130,14);
+  for(const n of notes)g.fillRect(x(n.t),y(n.midi)-hb/2,n.d*130,hb);
   g.fillStyle='#ffffff55';g.fillRect(250,0,2,320);
   let texte=notes.length?'':'…',couleur='#a9a5c4';
   const jugee=note&&!note.libre;
@@ -526,7 +543,12 @@ function dessiner(p,t,tv,notes,voix,dt){
       juste=Math.abs(e)<=(p.bon?p.diff.sortie:p.diff.entree);
       texte=juste?'Juste ✔':e>0?'Trop haut ⬇':'Trop bas ⬆';
       traces.push(p.dernierTrace={t:tv,m:note.midi+e,couleur:juste?'#3ddc84':'#ff6b6b'});
-    }else if(!notes.length){
+    }else if(notes.length){
+      // entre deux notes : on voit quand même ta voix (non jugée), à sa vraie hauteur si elle est dans la vue
+      texte=nomNote(Math.round(voix));
+      const dansVue=Math.abs(voix-centre)<160/pps-1;
+      traces.push(p.dernierTrace={t:tv,m:dansVue?voix:voix-12*Math.round((voix-centre)/12),couleur:'#a9a5c4'});
+    }else{
       // mode libre : on juge la stabilité de la note, pas la mélodie
       p.recent=p.recent.filter(r=>t-r.t<.35&&t>=r.t);p.recent.push({t,m:voix});
       const v=p.recent.map(r=>r.m);
@@ -544,7 +566,7 @@ function dessiner(p,t,tv,notes,voix,dt){
     p.serie=juste?p.serie+dt:p.trou>.25?0:p.serie;p.serieMax=Math.max(p.serieMax,p.serie);
   }
   traces=traces.filter(q=>t-q.t<2);
-  const rayon=Math.max(4,p.diff.entree*18);
+  const rayon=Math.max(4,p.diff.entree*pps);
   g.globalAlpha=.55;
   for(const q of traces){g.fillStyle=q.couleur;g.beginPath();g.arc(x(q.t),y(q.m),rayon,0,7);g.fill();}
   g.globalAlpha=1;
@@ -553,12 +575,32 @@ function dessiner(p,t,tv,notes,voix,dt){
   if(salon&&p.multi){ // la voix de l'autre joueur, en direct
     salon.traces=salon.traces.filter(q=>t-q.t<2);
     g.globalAlpha=.5;
-    for(const q of salon.traces){g.fillStyle=q.j?'#4cc9f0':'#f4a261';g.beginPath();g.arc(x(q.t),y(q.m),rayon,0,7);g.fill();}
+    for(const q of salon.traces){g.fillStyle=q.j===1?'#4cc9f0':q.j===0?'#f4a261':'#8fa3b8';g.beginPath();g.arc(x(q.t),y(q.m),rayon,0,7);g.fill();}
     g.globalAlpha=1;
     const d=salon.traces[salon.traces.length-1];
     if(d){g.strokeStyle='#4cc9f0';g.lineWidth=2;g.beginPath();g.arc(x(d.t),y(d.m),rayon,0,7);g.stroke();
-      g.fillStyle='#4cc9f0';g.font='bold 15px system-ui';g.fillText(nomAutre(salon),x(d.t)+rayon+5,y(d.m)+5);}
+      g.fillStyle='#4cc9f0';g.font='bold '+Math.round(15*k)+'px system-ui';g.fillText(nomAutre(salon),x(d.t)+rayon+5,y(d.m)+5);}
   }
+  // axe de gauche
+  g.fillStyle='rgba(20,18,31,.94)';g.fillRect(0,0,larg,320);
+  g.strokeStyle='rgba(255,255,255,.3)';g.beginPath();g.moveTo(larg+.5,0);g.lineTo(larg+.5,320);g.stroke();
+  g.textBaseline='middle';g.textAlign='right';
+  for(let m=bas;m<=haut;m++){
+    const pc=((m%12)+12)%12,yy=y(m);if(!NATURELLES.has(pc)||yy<8*k||yy>320-8*k)continue;
+    // trop serré pour tout écrire : Do, Mi et Sol, ou seulement les Do
+    if(pc!==0&&!(pps>=11*k||(pps*3>=15*k&&(pc===4||pc===7))))continue;
+    g.font=(pc===0?'bold ':'')+Math.round((pc===0?13:10)*k)+'px system-ui';
+    g.fillStyle=pc===0?'#fff':'#8b87a8';
+    g.fillText(nomNote(m),larg-5*k,yy);
+  }
+  // pastille : la note et l'octave réellement chantées, à la hauteur du curseur
+  if(voix!==null&&p.dernierTrace){
+    const yy=Math.max(10*k,Math.min(310-4*k,y(p.dernierTrace.m))),h=17*k;
+    g.fillStyle=couleur;g.beginPath();if(g.roundRect)g.roundRect(2,yy-h/2,larg-4,h,4*k);else g.rect(2,yy-h/2,larg-4,h);g.fill();
+    g.font='bold '+Math.round(13*k)+'px system-ui';g.fillStyle='#14121f';g.textAlign='center';
+    g.fillText(nomNote(Math.round(voix)),larg/2,yy+1);
+  }
+  g.textAlign='left';g.textBaseline='alphabetic';
   if(texte){$('verdict').textContent=texte;$('verdict').style.color=couleur;}
   if(p.arbitre){
     if(jugee)p.arbitre.noter(note,dt,juste);
@@ -731,7 +773,7 @@ function recevoir(s,m){
       case 'go':if(s.preparation&&s.ouvrirPorte){s.go=true;s.ouvrirPorte();}break;
       case 'pret':s.pretDe[m.id]=!!m.v;break;
       case 'v':
-        if(Array.isArray(m.n))for(const q of m.n)if(Array.isArray(q)&&isFinite(q[0])&&isFinite(q[1]))s.traces.push({t:+q[0],m:+q[1],j:!!q[2]});
+        if(Array.isArray(m.n))for(const q of m.n)if(Array.isArray(q)&&isFinite(q[0])&&isFinite(q[1]))s.traces.push({t:+q[0],m:+q[1],j:+q[2]});
         s.autreScore=Number(m.s)||0;break;
       case 'n':if(Number.isInteger(m.i)&&m.i>=0&&m.i<5000)s.sesBases[m.i]=Number(m.b)||0;break;
       case 'f':s.finAutre=m.r;afficherResultats();break;
@@ -741,7 +783,7 @@ function recevoir(s,m){
 }
 function envoyerVoix(p){
   const q=p.dernierTrace;
-  if(q)p.envoi.push([+q.t.toFixed(2),+q.m.toFixed(2),q.couleur==='#3ddc84'?1:0]);
+  if(q)p.envoi.push([+q.t.toFixed(2),+q.m.toFixed(2),q.couleur==='#3ddc84'?1:q.couleur==='#ff6b6b'?0:2]);
   const now=performance.now();
   if(now-p.dernierEnvoi>=100&&(p.envoi.length||now-p.dernierEnvoi>=500)){
     p.dernierEnvoi=now;
