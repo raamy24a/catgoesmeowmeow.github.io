@@ -23,12 +23,12 @@
 - Les chansons et scores créés en « mode local » ne sont pas transférés en ligne : redéposez les fichiers `.txt`.
 - Pour essayer sur votre PC avant la mise en ligne : `index.html` et `lancer.bat` dans le même dossier.
 
-## Duo (multijoueur en ligne)
-Aucun réglage de plus si Supabase est déjà configuré : le duo utilise le temps réel de Supabase (gratuit).
-1. Onglet **Duo** : l'hôte clique sur « Créer un salon » et donne le code de 5 lettres à son ami, qui le tape dans « Rejoindre ».
+## Multi (2 à 8 joueurs en ligne)
+Aucun réglage de plus si Supabase est déjà configuré : le mode multi utilise le temps réel de Supabase (gratuit).
+1. Onglet **Multi** : l'hôte clique sur « Créer un salon » et donne le code de 5 lettres à ses amis (jusqu'à 8 joueurs), qui le tape dans « Rejoindre ».
 2. L'hôte choisit la chanson (de la bibliothèque, ou une démo), le mode et la difficulté. Chacun clique sur « Je suis prêt », puis l'hôte lance.
 3. Coopération : chaque note compte pour le meilleur des deux (bonus de 10 % si les deux la réussissent). Compétition : chacun son score.
-- Les parties en duo ne sont pas enregistrées dans les classements.
+- Les parties multi ne sont pas enregistrées dans les classements.
 - La chanson doit être dans la bibliothèque en ligne (pas un fichier local).
 - Si la connexion échoue : dans Supabase, **Project Settings → Realtime settings**, vérifiez que l'accès public (« Allow public access ») est activé.
-- Limites de l'offre gratuite : 100 messages par seconde et 200 connexions en même temps. Un duo envoie environ 10 messages par seconde par joueur.
+- Limites de l'offre gratuite : 100 messages par seconde et 200 connexions en même temps. À 5 joueurs ou plus, la voix des autres peut avoir jusqu'à 1 s de retard (pour rester sous la limite). L'hôte lance avec les joueurs prêts (2 minimum). En coopération, le bonus d'équipe demande au moins la moitié des joueurs en bonne justesse. Vérifie dans Supabase > Realtime > Settings que « Allow public access » est activé.

@@ -34,7 +34,7 @@ canvas{width:100%;height:auto;aspect-ratio:900/320;background:#1f1c30;border-rad
 <p id="diffinfo" class="aide"></p>
 <p class="aide"><label><input type="checkbox" id="hp"> Haut-parleur (sans casque)</label> · Sensibilité du micro <input type="range" id="seuil" min="5" max="150" value="10" style="width:120px"></p>
 <div id="niveau" title="Niveau du micro (trait blanc : seuil)"><i id="barre"></i><b id="marque"></b></div>
-<nav><button data-page="chanter" class="actif">Chanter</button><button data-page="biblio">Bibliothèque</button><button data-page="top">Les plus chantées</button><button data-page="duo">Duo</button></nav>
+<nav><button data-page="chanter" class="actif">Chanter</button><button data-page="biblio">Bibliothèque</button><button data-page="top">Les plus chantées</button><button data-page="duo">Multi</button></nav>
 <p id="mode" class="aide"></p>
 
 <section id="p-chanter">
@@ -68,19 +68,20 @@ canvas{width:100%;height:auto;aspect-ratio:900/320;background:#1f1c30;border-rad
 <p><select id="fvit"><option value="">Toutes vitesses</option><option value="0">Lente</option><option value="1">Moyenne</option><option value="2">Rapide</option><option value="3">Très rapide</option></select>
 <select id="fet"><option value="">Toutes étendues</option><option value="0">Étroite (≤ 7 demi-tons)</option><option value="1">Moyenne (8 à 12)</option><option value="2">Large (13 et plus)</option></select></p>
 <ul id="liste"></ul></section>
-<section id="p-duo" hidden><h2>Duo</h2>
+<section id="p-duo" hidden><h2>Multijoueur (2 à 8 joueurs)</h2>
 <p id="duoinfo" class="aide"></p>
 <div id="duo-accueil">
 <p><button id="duo-creer">Créer un salon</button></p>
 <p>ou <input id="duo-code" maxlength="5" placeholder="Code" style="width:6em;text-transform:uppercase"> <button id="duo-rejoindre">Rejoindre</button></p>
 </div>
 <div id="duo-salon" hidden>
-<h3>Salon <span id="duo-ccode"></span></h3>
-<p class="aide">Donne ce code à ton ami : il le tape dans « Rejoindre ».</p>
+<h3>Salon <span id="duo-ccode"></span> <span id="duo-nb" class="aide"></span></h3>
+<p class="aide">Donne ce code à tes amis (jusqu’à 8 joueurs) : ils le tapent dans « Rejoindre ».</p>
 <ul id="duo-joueurs"></ul>
 <div id="duo-hote" hidden><p><select id="duo-chanson"></select> <select id="duo-mode"><option value="coop">Coopération</option><option value="comp">Compétition</option></select> <select id="duo-diff"></select></p>
 <p class="aide">Coopération : chaque note compte pour le meilleur des deux, bonus si vous la réussissez tous les deux. Compétition : chacun son score, le plus haut gagne.</p></div>
 <p id="duo-config" class="aide"></p>
+<p id="duo-lag" class="aide" hidden>À 5 joueurs ou plus, la voix des autres arrive avec un peu de retard (jusqu’à 1 seconde) pour ne pas saturer la connexion gratuite.</p>
 <p><button id="duo-pret">Je suis prêt</button> <button id="duo-lancer" hidden>Lancer</button> <button id="duo-quitter">Quitter</button></p>
 </div>
 <p id="duo-msg" class="aide"></p>
@@ -312,16 +313,17 @@ const meilleurs=parties=>{
 };
 
 const rangDe=precision=>precision===100?'SS':precision>=93?'S':precision>=85?'A':precision>=75?'B':precision>=60?'C':'D';
-// Score d'équipe (coopération) : chaque note compte pour le meilleur des deux, bonus de 10 % si les deux la réussissent
-function scoreEquipe(n,a,b,mult=1){
-  const m=c=>1+Math.min(c,100)/25;
+// Score d'équipe (coopération) à N joueurs : chaque note compte pour le meilleur de l'équipe,
+// bonus de 10 % si au moins max(2, la moitié des joueurs) la réussissent (à deux : si les deux la réussissent)
+function scoreEquipe(n,joueurs,mult=1){
+  const m=c=>1+Math.min(c,100)/25,N=Math.max(1,joueurs.length),seuil=Math.max(2,Math.ceil(N/2));
   let combo=0,comboMax=0,points=0,somme=0,vus=0,max=0;
   for(let i=0;i<n;i++)max+=300*1.1*m(i+1);
   for(let i=0;i<n;i++){
-    if(a[i]===undefined&&b[i]===undefined)break;
-    const x=a[i]||0,y=b[i]||0,base=Math.max(x,y),duo=x>=100&&y>=100;
+    if(joueurs.every(j=>j[i]===undefined))break;
+    const bases=joueurs.map(j=>j[i]||0),base=Math.max(...bases),bonus=bases.filter(x=>x>=100).length>=seuil;
     combo=base?combo+1:0;comboMax=Math.max(comboMax,combo);
-    points+=base*m(combo)*(duo?1.1:1);somme+=base;vus++;
+    points+=base*m(combo)*(bonus?1.1:1);somme+=base;vus++;
   }
   const precision=vus?Math.round(1000*somme/(300*vus))/10:0;
   return {score:max?Math.min(1e6,Math.round(1e6*points/max*mult)):0,precision,rang:rangDe(precision),combo,comboMax,fini:vus===n};
@@ -452,9 +454,9 @@ async function demarrer(){
   if(salon){ // duo : on attend que l'hôte lance
     if(!notes.length||!salon.porte){$('etat').textContent='Cette chanson n’a pas de notes : duo impossible';salon.preparation=false;arreter();rendreDuo();return;}
     const porte=salon.porte;
-    salon.mesBases=[];salon.sesBases=[];salon.traces=[];salon.finMoi=null;salon.finAutre=null;salon.autreScore=0;
+    salon.mesBases=[];salon.autres={};salon.participants=[];salon.finMoi=null;
     salon.n=notes.filter(x=>!x.libre).length;
-    $('etat').textContent='En attente de l’autre joueur…';
+    $('etat').textContent='En attente des autres joueurs…';
     salon.signalerPret(true);
     await porte;
     if(moi!==session)return;
@@ -478,9 +480,12 @@ async function demarrer(){
   debut=ctx.currentTime;
   const buf=new Float32Array(ana.fftSize),lisser=creerLisseur();
   const diff=DIFFS[$('diff').value]||DIFFS.normal;
-  const surNote=salon?(i,b)=>{if(salon){salon.mesBases[i]=b;salon.transport.envoyer({k:'n',i,b});}}:null;
+  const surNote=salon?(i,b)=>{if(salon){salon.mesBases[i]=b;p.basesEnvoi.push([i,b]);}}:null;
   const p=partie={id:idCourant(),titre:titreCourant(),pseudo:pseudo(),arbitre:notes.length?creerArbitre(notes,surNote):null,
-    chante:0,tenu:0,serie:0,serieMax:0,triche:false,bon:false,recent:[],diff,multi:!!salon,envoi:[],dernierEnvoi:0,dernierTrace:null};
+    chante:0,tenu:0,serie:0,serieMax:0,triche:false,bon:false,recent:[],diff,multi:!!salon,envoi:[],basesEnvoi:[],dernierEnvoi:0,dernierEch:-9,dernierTrace:null,
+    // plus on est nombreux, plus les paquets sont espacés (limite de 100 messages par seconde)
+    intervalle:salon?Math.min(1000,Math.max(100,salon.participants.length**2*15)):100};
+  p.dernierEnvoi=performance.now()-Math.random()*p.intervalle;
   if(salon)salon.mult=diff.mult;
   let avant=null,parti=false;
   (function boucle(){
@@ -572,14 +577,17 @@ function dessiner(p,t,tv,notes,voix,dt){
   g.globalAlpha=1;
   const dern=traces[traces.length-1];
   if(dern){g.strokeStyle='#fff';g.lineWidth=2;g.beginPath();g.arc(x(dern.t),y(dern.m),rayon,0,7);g.stroke();}
-  if(salon&&p.multi){ // la voix de l'autre joueur, en direct
-    salon.traces=salon.traces.filter(q=>t-q.t<2);
-    g.globalAlpha=.5;
-    for(const q of salon.traces){g.fillStyle=q.j===1?'#4cc9f0':q.j===0?'#f4a261':'#8fa3b8';g.beginPath();g.arc(x(q.t),y(q.m),rayon,0,7);g.fill();}
-    g.globalAlpha=1;
-    const d=salon.traces[salon.traces.length-1];
-    if(d){g.strokeStyle='#4cc9f0';g.lineWidth=2;g.beginPath();g.arc(x(d.t),y(d.m),rayon,0,7);g.stroke();
-      g.fillStyle='#4cc9f0';g.font='bold '+Math.round(15*k)+'px system-ui';g.fillText(nomAutre(salon),x(d.t)+rayon+5,y(d.m)+5);}
+  if(salon&&p.multi){ // la voix des autres joueurs, en direct
+    for(const id of idsAutres(salon)){
+      const au=autreDe(salon,id),col=COULEURS[Math.max(0,salon.participants.indexOf(id))%COULEURS.length];
+      au.traces=au.traces.filter(q=>t-q.t<2);
+      g.fillStyle=col;
+      for(const q of au.traces){g.globalAlpha=q.j===1?.55:q.j===0?.2:.3;g.beginPath();g.arc(x(q.t),y(q.m),rayon,0,7);g.fill();}
+      g.globalAlpha=1;
+      const d=au.traces[au.traces.length-1];
+      if(d){g.strokeStyle=col;g.lineWidth=2;g.beginPath();g.arc(x(d.t),y(d.m),rayon,0,7);g.stroke();
+        g.fillStyle=col;g.font='bold '+Math.round(15*k)+'px system-ui';g.fillText(nomDe(salon,id),x(d.t)+rayon+5,y(d.m)+5);}
+    }
   }
   // axe de gauche
   g.fillStyle='rgba(20,18,31,.94)';g.fillRect(0,0,larg,320);
@@ -643,7 +651,9 @@ function afficher(t,notes,note){
 
 $('go').onclick=()=>{if(salon){$('etat').textContent='Un salon est ouvert : utilise l’onglet Duo';return;}demarrer();};
 
-// ---------- multijoueur ----------
+// ---------- multijoueur (2 à 8 joueurs) ----------
+const MAX_JOUEURS=8;
+const COULEURS=['#4cc9f0','#f4a261','#ffd166','#f15bb5','#e9ecef','#b8c0ff','#c9a227','#2ec4b6'];
 let apiSB=null;
 function chargerSupabaseJS(){
   if(window.supabase)return Promise.resolve();
@@ -687,31 +697,41 @@ function transportLocal(code,id,meta,rappel){
 }
 
 const MODES={coop:'Coopération',comp:'Compétition'};
-const nomAutre=s=>{const j=s.joueurs.find(x=>x.id!==s.id);return j?(j.pseudo||'Joueur'):'L’autre joueur';};
+const nomDe=(s,id)=>s.noms[id]||'Joueur';
+const autreDe=(s,id)=>s.autres[id]||(s.autres[id]={traces:[],score:0,bases:[],fin:null});
+const idsAutres=s=>s.participants.filter(id=>id!==s.id);
+const present=(s,id)=>s.joueurs.some(j=>j.id===id);
+// l'hôte : celui qui a créé le salon ; s'il part, le premier arrivé le remplace
+const idHote=s=>{const h=s.joueurs.find(j=>j.hote)||(s.hoteVu?s.joueurs[0]:null);return h?h.id:null;};
+const chiffre=x=>Number(x).toLocaleString('fr-BE');
 
 function rendreDuo(){
   const s=salon;
   $('duo-accueil').hidden=!!s;$('duo-salon').hidden=!s;
   if(!s)$('attente').hidden=true;
-  $('duoinfo').textContent=base.enLigne?'':'Mode local : le duo ne marche qu’entre deux onglets du même navigateur. Avec Supabase configuré, vous jouez à distance.';
+  $('duoinfo').textContent=base.enLigne?'':'Mode local : le multijoueur ne marche qu’entre onglets du même navigateur. Avec Supabase configuré, vous jouez à distance.';
   if(!s)return;
   $('duo-ccode').textContent=s.code;
+  $('duo-nb').textContent='('+s.joueurs.length+'/'+MAX_JOUEURS+' joueurs)';
   $('duo-hote').hidden=!s.hote;
+  const idH=idHote(s);
   $('duo-joueurs').replaceChildren(...s.joueurs.map(j=>{
     const li=document.createElement('li');
-    li.textContent=(j.hote?'👑 ':'')+(j.pseudo||'Joueur')+(j.id===s.id?' (toi)':'')+' · '+(s.pretDe[j.id]?'prêt ✔':'pas prêt');return li;}));
+    li.textContent=(j.id===idH?'👑 ':'')+(j.pseudo||'Joueur')+(j.id===s.id?' (toi)':'')+' · '+(s.pretDe[j.id]?'prêt ✔':'pas prêt');return li;}));
   const c=s.config;
   $('duo-config').textContent=c?'Chanson : '+c.titre+' · '+MODES[c.mode]+' · '+(DIFFS[c.diff]||DIFFS.normal).nom:(s.hote?'Choisis la chanson, le mode et la difficulté.':'En attente du choix de l’hôte…');
+  $('duo-lag').hidden=s.joueurs.length<5;
   $('duo-pret').disabled=!c||s.joueurs.length<2||s.preparation;
   $('duo-pret').textContent=s.preparation?(s.pret?'Prêt ✔':'Préparation…'):'Je suis prêt';
-  const tousPrets=s.joueurs.length===2&&s.joueurs.every(j=>s.pretDe[j.id]);
-  $('duo-lancer').hidden=!s.hote;
-  $('duo-lancer').disabled=!tousPrets||s.go;
-  // sur la page du chant, l'hôte lance depuis la barre d'attente
+  // l'hôte peut lancer avec les joueurs prêts (au moins 2, lui compris)
+  const prets=s.joueurs.filter(j=>s.pretDe[j.id]).length;
+  const peutLancer=s.hote&&!!s.pretDe[s.id]&&prets>=2&&!s.go;
+  const texteLancer='Lancer avec '+prets+' joueur'+(prets>1?'s':'');
+  $('duo-lancer').hidden=!s.hote;$('duo-lancer').disabled=!peutLancer;$('duo-lancer').textContent=texteLancer;
   const attend=s.preparation&&!s.go;
   $('attente').hidden=!attend;
-  $('attente-txt').textContent=!attend?'':s.hote?(tousPrets?'Tout le monde est prêt : lance la partie !':'En attente de l’autre joueur…'):'En attente du lancement par l’hôte…';
-  $('duo-lancer2').hidden=!s.hote;$('duo-lancer2').disabled=!tousPrets;
+  $('attente-txt').textContent=!attend?'':s.hote?(prets>=2?prets+' / '+s.joueurs.length+' prêts : lance quand tu veux !':'En attente d’autres joueurs prêts…'):'En attente du lancement par l’hôte…';
+  $('duo-lancer2').hidden=!s.hote;$('duo-lancer2').disabled=!peutLancer;$('duo-lancer2').textContent=texteLancer;
 }
 async function remplirChansonsDuo(){
   await bibliotheque();
@@ -730,13 +750,24 @@ function publierConfig(){
   if(s.transport)s.transport.envoyer({k:'config',c:s.config});
   rendreDuo();
 }
+async function devenirHote(s){
+  $('duo-msg').textContent='Tu es maintenant l’hôte du salon';
+  await remplirChansonsDuo();
+  if(salon!==s)return;
+  const c=s.config;
+  if(c){
+    const sel=$('duo-chanson');if([...sel.options].some(o=>o.value===c.video_id))sel.value=c.video_id;
+    $('duo-mode').value=c.mode;$('duo-diff').value=c.diff;
+  }
+  publierConfig();
+}
 async function entrerSalon(code,hote){
   quitterSalon();
   const msg=$('duo-msg');msg.textContent='Connexion…';
   const id=Math.random().toString(36).slice(2,10);
   const meta={pseudo:pseudo()||(hote?'Hôte':'Invité'),hote,depuis:Date.now()};
-  const s=salon={code,id,hote,joueurs:[],config:null,pret:false,pretDe:{},go:false,porte:null,ouvrirPorte:null,preparation:false,
-    mesBases:[],sesBases:[],traces:[],autreScore:0,finMoi:null,finAutre:null,n:0,mult:1,transport:null,minuteur:0};
+  const s=salon={code,id,hote,hoteVu:false,admis:false,joueurs:[],noms:{},config:null,pret:false,pretDe:{},go:false,porte:null,ouvrirPorte:null,preparation:false,
+    participants:[],autres:{},mesBases:[],finMoi:null,n:0,mult:1,transport:null,minuteur:0,cleAff:'',dernierM:0,mancheCourante:null};
   s.signalerPret=v=>{s.pret=v;s.pretDe[s.id]=v;try{s.transport.envoyer({k:'pret',id:s.id,v});}catch(e){}rendreDuo();};
   try{
     s.transport=await (base.enLigne?transportEnLigne:transportLocal)(code,id,meta,{
@@ -752,78 +783,140 @@ function quitterSalon(){
   salon=null;clearTimeout(s.minuteur);
   try{if(s.transport)s.transport.quitter();}catch(e){}
   partie=null;arreter();
-  $('diff').disabled=false;$('multi').hidden=true;$('multi').replaceChildren();
+  $('diff').disabled=false;$('multi').hidden=true;$('multi').replaceChildren();$('attente').hidden=true;
   rendreDuo();
 }
 function presenceSalon(s,liste){
-  liste.sort((a,b)=>(a.depuis-b.depuis)||(a.id<b.id?-1:1));
-  const avant=s.joueurs.length;
+  // même ordre chez tout le monde : l'hôte d'abord, puis par arrivée
+  liste.sort((a,b)=>((b.hote?1:0)-(a.hote?1:0))||(a.depuis-b.depuis)||(a.id<b.id?-1:1));
+  if(!s.admis){ // à mon arrivée : si le salon est déjà plein, c'est moi qui repars
+    s.admis=true;
+    if(liste.filter(x=>x.id!==s.id).length>=MAX_JOUEURS){quitterSalon();$('duo-msg').textContent='Salon complet ('+MAX_JOUEURS+' joueurs maximum)';return;}
+  }
+  const avant=s.joueurs.map(j=>j.id).join();
   s.joueurs=liste;
-  if(liste.findIndex(x=>x.id===s.id)>=2){quitterSalon();$('duo-msg').textContent='Salon complet (2 joueurs maximum)';return;}
-  if(liste.length!==avant&&s.transport){
+  for(const j of liste)s.noms[j.id]=j.pseudo||'Joueur';
+  if(liste.some(j=>j.hote))s.hoteVu=true;
+  // l'hôte est parti : le premier arrivé le remplace
+  if(!s.hote&&s.hoteVu&&!liste.some(j=>j.hote)&&liste[0]&&liste[0].id===s.id){s.hote=true;devenirHote(s);}
+  if(avant!==liste.map(j=>j.id).join()&&s.transport){
     if(s.hote&&s.config)s.transport.envoyer({k:'config',c:s.config});
     if(s.pret)s.transport.envoyer({k:'pret',id:s.id,v:true});
   }
+  if(s.finMoi)afficherResultats(); // quelqu'un est parti pendant l'attente des résultats
   rendreDuo();
+}
+const BASES=[0,50,100,300];
+// échantillons de voix, résultats de notes et score d'un autre joueur ; seulement pour la manche en cours
+function ingerer(s,m){
+  if(typeof m.id!=='string'||m.id===s.id||m.m!==s.mancheCourante||!s.participants.includes(m.id))return false;
+  const a=autreDe(s,m.id);
+  if(Array.isArray(m.n))for(const q of m.n)if(Array.isArray(q)&&isFinite(q[0])&&isFinite(q[1]))a.traces.push({t:+q[0],m:+q[1],j:+q[2]});
+  if(a.traces.length>600)a.traces.splice(0,a.traces.length-600);
+  if(Array.isArray(m.b))for(const q of m.b)if(Array.isArray(q)&&Number.isInteger(q[0])&&q[0]>=0&&q[0]<5000&&BASES.includes(q[1]))a.bases[q[0]]=q[1];
+  if(m.s!==undefined)a.score=Math.max(0,Math.min(1e6,Number(m.s)||0));
+  return true;
 }
 function recevoir(s,m){
   try{
+    if(!m||typeof m.k!=='string')return;
     switch(m.k){
-      case 'config':s.config=m.c;break;
-      case 'go':if(s.preparation&&s.ouvrirPorte){s.go=true;s.ouvrirPorte();}break;
-      case 'pret':s.pretDe[m.id]=!!m.v;break;
+      case 'config':{
+        const c=m.c;
+        if(!s.hote&&c&&typeof c.video_id==='string'&&MODES[c.mode]&&DIFFS[c.diff]&&typeof c.titre==='string')
+          s.config={video_id:c.video_id.slice(0,40),titre:c.titre.slice(0,200),mode:c.mode,diff:c.diff,nb:Number(c.nb)||0};
+        break;}
+      case 'go':
+        if(Number.isInteger(m.m))s.dernierM=Math.max(s.dernierM,m.m);
+        if(Array.isArray(m.ids)&&!m.ids.includes(s.id)){s.finMoi=null;const z=$('multi');z.hidden=true;z.replaceChildren();}
+        if(s.preparation&&s.ouvrirPorte&&!s.go&&Number.isInteger(m.m)&&Array.isArray(m.ids)&&m.ids.includes(s.id)){
+          s.participants=m.ids.filter(x=>typeof x==='string').slice(0,MAX_JOUEURS);
+          s.mancheCourante=m.m;s.autres={};s.mesBases=[];
+          s.go=true;s.ouvrirPorte();
+        }
+        break;
+      case 'pret':if(typeof m.id==='string')s.pretDe[m.id]=!!m.v;break;
       case 'v':
-        if(Array.isArray(m.n))for(const q of m.n)if(Array.isArray(q)&&isFinite(q[0])&&isFinite(q[1]))s.traces.push({t:+q[0],m:+q[1],j:+q[2]});
-        s.autreScore=Number(m.s)||0;break;
-      case 'n':if(Number.isInteger(m.i)&&m.i>=0&&m.i<5000)s.sesBases[m.i]=Number(m.b)||0;break;
-      case 'f':s.finAutre=m.r;afficherResultats();break;
+        if(!ingerer(s,m))break;
+        break;
+      case 'f':{
+        if(!m.r||!ingerer(s,m))break;
+        autreDe(s,m.id).fin={score:Math.max(0,Math.min(1e6,Number(m.r.score)||0)),precision:Number(m.r.precision)||0,rang:String(m.r.rang||'-').slice(0,3),comboMax:Number(m.r.comboMax)||0,ok:!!m.r.ok};
+        // un joueur arrivé en retard et déjà prêt : une manche se termine, il redit qu'il est prêt
+        if(s.preparation&&!s.go&&s.pret)s.transport.envoyer({k:'pret',id:s.id,v:true});
+        afficherResultats();
+        break;}
     }
     if(m.k==='config'||m.k==='pret'||m.k==='go')rendreDuo();
   }catch(e){}
 }
+// envoi des échantillons de voix et des résultats de notes, groupés selon le nombre de joueurs
+function paquet(p){
+  const s=salon;if(!s)return;
+  const b=p.arbitre?p.arbitre.bilan():null;
+  s.transport.envoyer({k:'v',id:s.id,m:s.mancheCourante,n:p.envoi,b:p.basesEnvoi,s:b?Math.round(b.score*p.diff.mult):0});
+  p.envoi=[];p.basesEnvoi=[];p.dernierEnvoi=performance.now();
+}
 function envoyerVoix(p){
   const q=p.dernierTrace;
-  if(q)p.envoi.push([+q.t.toFixed(2),+q.m.toFixed(2),q.couleur==='#3ddc84'?1:q.couleur==='#ff6b6b'?0:2]);
+  if(q&&q.t-p.dernierEch>=.03){p.dernierEch=q.t;p.envoi.push([+q.t.toFixed(2),+q.m.toFixed(2),q.couleur==='#3ddc84'?1:q.couleur==='#ff6b6b'?0:2]);}
   const now=performance.now();
-  if(now-p.dernierEnvoi>=100&&(p.envoi.length||now-p.dernierEnvoi>=500)){
-    p.dernierEnvoi=now;
-    const b=p.arbitre?p.arbitre.bilan():null;
-    salon.transport.envoyer({k:'v',n:p.envoi,s:b?Math.round(b.score*p.diff.mult):0});
-    p.envoi=[];
-  }
+  if(now-p.dernierEnvoi>=p.intervalle&&(p.envoi.length||p.basesEnvoi.length||now-p.dernierEnvoi>=Math.max(500,p.intervalle)))paquet(p);
 }
 function majMulti(p){
   const s=salon,z=$('multi');z.hidden=false;
-  const b=p.arbitre?p.arbitre.bilan():null,moi=b?Math.round(b.score*p.diff.mult):0,autre=nomAutre(s);
-  const f=x=>x.toLocaleString('fr-BE');
-  if(s.joueurs.length<2){z.textContent=autre+' a quitté le salon';return;}
+  const b=p.arbitre?p.arbitre.bilan():null,moi=b?Math.round(b.score*p.diff.mult):0;
+  const lignes=[{nom:(pseudo()||'Moi')+' (toi)',score:moi}];
+  for(const id of idsAutres(s))lignes.push({nom:nomDe(s,id)+(present(s,id)?'':' (parti)'),score:autreDe(s,id).score});
+  let txt;
   if(s.config.mode==='coop'){
-    const e=scoreEquipe(s.n,s.mesBases,s.sesBases,p.diff.mult);
-    z.textContent='🤝 Équipe '+f(e.score)+' pts · combo x'+e.combo+' (toi '+f(moi)+' · '+autre+' '+f(s.autreScore)+')';
-  }else z.textContent=(pseudo()||'Moi')+' '+f(moi)+' pts  —  '+autre+' '+f(s.autreScore)+' pts '+(moi>s.autreScore?'▲':moi<s.autreScore?'▼':'=');
+    const e=scoreEquipe(s.n,s.participants.map(id=>id===s.id?s.mesBases:autreDe(s,id).bases),p.diff.mult);
+    txt=['🤝 Équipe '+chiffre(e.score)+' pts · combo x'+e.combo,lignes.map(l=>l.nom+' '+chiffre(l.score)).join(' · ')];
+  }else{
+    lignes.sort((a,c)=>c.score-a.score);
+    txt=lignes.map((l,i)=>(i+1)+'. '+l.nom+' '+chiffre(l.score)+' pts');
+  }
+  const cle=txt.join('|');
+  if(cle!==s.cleAff){s.cleAff=cle;z.replaceChildren(...txt.map(t=>{const d=document.createElement('div');d.textContent=t;return d;}));}
 }
 function finMulti(p,b,complet){
   const s=salon;if(!s)return;
   const r=b?{score:b.score,precision:b.precision,rang:b.rang,comboMax:b.comboMax,ok:!!complet}:{score:0,precision:0,rang:'-',comboMax:0,ok:false};
-  s.finMoi=r;s.pret=false;s.pretDe={};s.go=false;s.preparation=false;
-  try{s.transport.envoyer({k:'f',r});}catch(e){}
+  s.finMoi=r;
+  const b2=p.arbitre?p.arbitre.bilan():null;
+  const msgFin={k:'f',id:s.id,m:s.mancheCourante,r,n:p.envoi,b:p.basesEnvoi,s:b2?Math.round(b2.score*p.diff.mult):0};
+  p.envoi=[];p.basesEnvoi=[];
+  s.pret=false;s.pretDe={};s.go=false;s.preparation=false;
+  // à 5 joueurs ou plus, les résultats partent à des moments différents (limite de messages par seconde)
+  const delai=s.participants.length>4?Math.random()*(s.participants.length-2)*400:0;
+  setTimeout(()=>{if(salon===s){try{s.transport.envoyer(msgFin);}catch(e){}}},delai);
   afficherResultats();rendreDuo();
 }
 function afficherResultats(){
   const s=salon;if(!s||!s.finMoi)return;
   const z=$('multi');z.hidden=false;
-  const a=s.finMoi,b=s.finAutre,nom=nomAutre(s),moi=pseudo()||'Moi';
-  const ligne=r=>[r.score.toLocaleString('fr-BE'),r.precision+' %',r.rang,r.comboMax];
-  const rows=[[moi,...ligne(a)]];
-  if(b&&typeof b.score==='number')rows.push([nom,...ligne(b)]);
+  const lignes=s.participants.map(id=>{
+    if(id===s.id)return {nom:pseudo()||'Moi',moi:true,r:s.finMoi};
+    const a=autreDe(s,id),la=present(s,id);
+    return {nom:nomDe(s,id),r:a.fin||(la?null:{score:a.score,precision:0,rang:'-',comboMax:0,ok:false,parti:true}),enCours:!a.fin&&la};
+  });
+  const attente=lignes.filter(l=>l.enCours).map(l=>l.nom);
+  const termine=lignes.filter(l=>l.r).sort((a,b)=>((b.r.ok?1:0)-(a.r.ok?1:0))||(b.r.score-a.r.score));
+  const medaille=['🥇','🥈','🥉'];
+  const rows=termine.map((l,i)=>[s.config.mode==='comp'?(medaille[i]||String(i+1)):'',l.nom+(l.moi?' (toi)':''),chiffre(l.r.score),l.r.parti?'—':l.r.precision+' %',l.r.parti?'parti':l.r.rang,l.r.parti?'—':l.r.comboMax]);
+  for(const l of lignes.filter(x=>x.enCours))rows.push(['',l.nom,'…','…','…','…']);
   const bilan=document.createElement('p');
-  if(!b)bilan.textContent=s.joueurs.length<2?nom+' a quitté la partie.':'En attente du résultat de '+nom+'…';
+  if(attente.length)bilan.textContent='En attente de '+attente.join(', ')+'…';
   else if(s.config.mode==='coop'){
-    const e=scoreEquipe(s.n,s.mesBases,s.sesBases,s.mult);
-    bilan.textContent='🤝 Équipe : '+e.score.toLocaleString('fr-BE')+' pts · précision '+e.precision+' % · rang '+e.rang+' · combo max '+e.comboMax;
-  }else bilan.textContent=!!a.ok===!!b.ok?(a.score===b.score?'Égalité !':'🏆 '+(a.score>b.score?moi:nom)+' gagne !'):'🏆 '+(a.ok?moi:nom)+' gagne (l’autre a abandonné)';
-  const bt=document.createElement('button');bt.textContent='Retour au salon';bt.onclick=()=>{z.hidden=true;page('duo');};
-  z.replaceChildren(tableau(['Joueur','Score','Précision','Rang','Combo max'],rows),bilan,bt);
+    const e=scoreEquipe(s.n,s.participants.map(id=>id===s.id?s.mesBases:autreDe(s,id).bases),s.mult);
+    bilan.textContent='🤝 Équipe : '+chiffre(e.score)+' pts · précision '+e.precision+' % · rang '+e.rang+' · combo max '+e.comboMax;
+  }else if(termine.length){
+    const haut=termine[0],egaux=termine.filter(l=>l.r.score===haut.r.score&&!!l.r.ok===!!haut.r.ok);
+    bilan.textContent=egaux.length>1?'Égalité entre '+egaux.map(l=>l.nom).join(', ')+' !':'🏆 '+haut.nom+' gagne !'+(haut.r.ok?'':' (personne n’a terminé la chanson)');
+  }
+  const bt=document.createElement('button');bt.textContent='Retour au salon';bt.onclick=()=>{z.hidden=true;z.replaceChildren();page('duo');};
+  s.cleAff='';
+  z.replaceChildren(tableau(['#','Joueur','Score','Précision','Rang','Combo max'],rows),bilan,bt);
 }
 function preparer(){
   const s=salon,c=s&&s.config;if(!c)return;
@@ -845,7 +938,15 @@ $('duo-rejoindre').onclick=()=>{
 };
 $('duo-quitter').onclick=quitterSalon;
 $('duo-pret').onclick=preparer;
-$('duo-lancer').onclick=$('duo-lancer2').onclick=()=>{const s=salon;if(!s||!s.hote||!s.preparation)return;s.transport.envoyer({k:'go'});s.go=true;if(s.ouvrirPorte)s.ouvrirPorte();rendreDuo();};
+$('duo-lancer').onclick=$('duo-lancer2').onclick=()=>{
+  const s=salon;if(!s||!s.hote||!s.preparation||s.go)return;
+  const ids=s.joueurs.filter(j=>s.pretDe[j.id]).map(j=>j.id);
+  if(ids.length<2||!ids.includes(s.id))return;
+  const num=s.dernierM+1;s.dernierM=num;s.mancheCourante=num;s.autres={};s.mesBases=[];
+  s.participants=ids;s.go=true;
+  s.transport.envoyer({k:'go',ids,m:num});
+  s.ouvrirPorte();rendreDuo();
+};
 for(const [k,d] of Object.entries(DIFFS)){const o=document.createElement('option');o.value=k;o.textContent=d.nom;$('duo-diff').append(o);}
 $('duo-diff').value='normal';
 for(const k of ['duo-chanson','duo-mode','duo-diff'])$(k).onchange=publierConfig;
