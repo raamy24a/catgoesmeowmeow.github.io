@@ -32,7 +32,7 @@ canvas{width:100%;height:auto;aspect-ratio:900/320;background:#1f1c30;border-rad
 <h1>🎤 Karaoké Juste</h1>
 <p><input id="pseudo" maxlength="20" placeholder="Ton pseudo"> <select id="diff" title="Difficulté"></select></p>
 <p id="diffinfo" class="aide"></p>
-<p class="aide"><label><input type="checkbox" id="hp"> Haut-parleur (sans casque)</label> · Sensibilité du micro <input type="range" id="seuil" min="5" max="150" value="10" style="width:120px"></p>
+<p class="aide"><label><input type="checkbox" id="hp"> Haut-parleur (sans casque)</label> · Sensibilité du micro <input type="range" id="seuil" min="2" max="150" value="4" style="width:120px"></p>
 <div id="niveau" title="Niveau du micro (trait blanc : seuil)"><i id="barre"></i><b id="marque"></b></div>
 <nav><button data-page="chanter" class="actif">Chanter</button><button data-page="biblio">Bibliothèque</button><button data-page="top">Les plus chantées</button><button data-page="duo">Multi</button></nav>
 <p id="mode" class="aide"></p>
@@ -442,7 +442,7 @@ async function demarrer(){
   const moi=session,choix=$('chanson').value;
   traces=[];partie=null;$('score').textContent='';$('jugement').textContent='';$('paroles').textContent='';
   try{
-    const f=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:$('hp').checked,noiseSuppression:$('hp').checked,autoGainControl:false}});
+    const f=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:$('hp').checked,noiseSuppression:$('hp').checked,autoGainControl:true}});
     if(moi!==session){f.getTracks().forEach(p=>p.stop());return;}
     flux=f;
   }catch(e){$('verdict').textContent='Micro inaccessible : autorisez-le dans le navigateur';return;}
@@ -1044,7 +1044,7 @@ infoDiff();
 const marquer=()=>{$('marque').style.left=($('seuil').value/150*100)+'%';};
 $('seuil').oninput=()=>{marquer();try{localStorage.setItem('kj_seuil',$('seuil').value);}catch(e){}};
 $('hp').onchange=()=>{ // le haut-parleur renvoie la musique dans le micro : seuil plus haut par défaut
-  $('seuil').value=$('hp').checked?35:10;$('seuil').oninput();
+  $("seuil").value=$("hp").checked?35:4;$('seuil').oninput();
   try{localStorage.setItem('kj_hp',$('hp').checked?'1':'0');}catch(e){}
   $('etat').textContent=$('hp').checked?'Haut-parleur : baisse un peu le volume, approche le micro et règle le seuil pour que la barre ne dépasse le trait que quand tu chantes.':'';
 };
