@@ -25,6 +25,10 @@ canvas{width:100%;height:auto;aspect-ratio:900/320;background:#1f1c30;border-rad
 #paroles span{color:#8b87a8}#paroles span.fait{color:#fff}#paroles span.actif{color:#ffd23f}
 #verdict{font-size:2rem;font-weight:700;min-height:2.6rem}
 .aide{color:#a9a5c4;font-size:.9rem;line-height:1.5}
+#o-touches{display:flex;flex-wrap:wrap;justify-content:center;gap:2px;margin:10px 0}
+#o-touches button{min-width:68px;background:#2c2844}#o-touches button.dieze{background:#1f1c30;border:1px solid #2c2844}
+#o-touches button.bon{background:#3ddc84;color:#102}#o-touches button.mauvais{background:#ff6b6b;color:#102}
+#o-fb{font-size:1.5rem;font-weight:700;min-height:2.2rem}#o-bilan{background:#1f1c30;border-radius:10px;padding:10px;margin:10px 0}#o-bilan:empty{display:none}
 </style>
 </head>
 <body>
@@ -34,7 +38,7 @@ canvas{width:100%;height:auto;aspect-ratio:900/320;background:#1f1c30;border-rad
 <p id="diffinfo" class="aide"></p>
 <p class="aide"><label><input type="checkbox" id="hp"> Haut-parleur (sans casque)</label> · Sensibilité du micro <input type="range" id="seuil" min="2" max="150" value="4" style="width:120px"></p>
 <div id="niveau" title="Niveau du micro (trait blanc : seuil)"><i id="barre"></i><b id="marque"></b></div>
-<nav><button data-page="chanter" class="actif">Chanter</button><button data-page="biblio">Bibliothèque</button><button data-page="top">Les plus chantées</button><button data-page="duo">Multi</button></nav>
+<nav><button data-page="chanter" class="actif">Chanter</button><button data-page="biblio">Bibliothèque</button><button data-page="top">Les plus chantées</button><button data-page="duo">Multi</button><button data-page="oreille">Oreille</button></nav>
 <p id="mode" class="aide"></p>
 
 <section id="p-chanter">
@@ -87,6 +91,16 @@ canvas{width:100%;height:auto;aspect-ratio:900/320;background:#1f1c30;border-rad
 <p id="duo-msg" class="aide"></p>
 </section>
 <section id="p-top" hidden><h2>Les plus chantées</h2><div id="populaires"></div></section>
+<section id="p-oreille" hidden><h2>Entraîne ton oreille</h2>
+<p class="aide">Écoute une note et trouve son nom. Tout se passe dans ton navigateur : rien n'est envoyé en ligne, tes progrès restent sur cet appareil.</p>
+<p><select id="o-niv"><option value="facile">Facile : 7 notes, avec repère</option><option value="moyen">Moyen : 12 notes, avec repère</option><option value="difficile">Difficile : 12 notes, sans repère</option></select>
+<button id="o-start">Commencer (10 notes)</button></p>
+<div id="o-jeu" hidden>
+<p id="o-prog" class="aide"></p><div id="o-fb"></div>
+<p><button id="o-rejouer">🔊 Réécouter</button><button id="o-repere">🎵 Do de repère</button></p>
+<div id="o-touches"></div></div>
+<div id="o-bilan"></div>
+</section>
 </main>
 <script>
 // --- logique ---
@@ -992,9 +1006,95 @@ $('import').onchange=async ev=>{await importer([...ev.target.files]);ev.target.v
 addEventListener('dragover',e=>e.preventDefault());
 addEventListener('drop',e=>{e.preventDefault();importer([...e.dataTransfer.files]);});
 
+// --- entraînement de l'oreille : reconnaître une note à l'écoute (aucun appel réseau) ---
+const O_NIV={facile:{notes:[0,2,4,5,7,9,11],repere:true},moyen:{notes:[0,1,2,3,4,5,6,7,8,9,10,11],repere:true},difficile:{notes:[0,1,2,3,4,5,6,7,8,9,10,11],repere:false}};
+const O_MANCHE=10;
+let oCtx=null,oE=null,oTimer=0;
+function oSon(midi,debut,duree){
+  if(!oCtx)oCtx=new (window.AudioContext||window.webkitAudioContext)();
+  if(oCtx.state==='suspended')oCtx.resume();
+  const t=oCtx.currentTime+debut,f=440*Math.pow(2,(midi-69)/12);
+  const g=oCtx.createGain();g.connect(oCtx.destination);
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.35,t+.03);g.gain.exponentialRampToValueAtTime(.0008,t+duree);
+  for(const [mult,vol,type] of [[1,1,'triangle'],[2,.25,'sine']]){
+    const o=oCtx.createOscillator(),v=oCtx.createGain();o.type=type;o.frequency.value=f*mult;v.gain.value=vol;o.connect(v);v.connect(g);o.start(t);o.stop(t+duree+.05);
+  }
+}
+const oStock=()=>{try{return JSON.parse(localStorage.getItem('kj_oreille'))||{};}catch(e){return {};}};
+function oSauver(d){try{localStorage.setItem('kj_oreille',JSON.stringify(d));}catch(e){}}
+function oJouer(){
+  if(!oE)return;
+  let d=0;
+  if(O_NIV[oE.niv].repere){oSon(60,0,.8);d=1;}
+  oSon(oE.midi,d,1.2);
+}
+function oQuestion(){
+  clearTimeout(oTimer);
+  const liste=O_NIV[oE.niv].notes;
+  let pc;do{pc=liste[Math.floor(Math.random()*liste.length)];}while(pc===oE.pc&&liste.length>1);
+  oE.pc=pc;oE.midi=48+pc+12*Math.floor(Math.random()*2);oE.repondu=false;
+  $('o-prog').textContent='Note '+(oE.n+1)+' / '+O_MANCHE+' · bonnes : '+oE.bonnes+(oE.serie>1?' · série : '+oE.serie:'');
+  $('o-fb').textContent='Quelle note entends-tu ?';$('o-fb').style.color='';
+  for(const b of $('o-touches').children){b.classList.remove('bon','mauvais');b.disabled=false;}
+  if(location.search.includes('test'))document.body.dataset.note=pc;
+  oJouer();
+}
+function oRepondre(pc){
+  if(!oE||oE.repondu)return;
+  oE.repondu=true;
+  const bon=pc===oE.pc,st=oStock();st.notes=st.notes||{};
+  const q=st.notes[oE.pc]||[0,0];q[1]++;if(bon)q[0]++;st.notes[oE.pc]=q;
+  if(bon){oE.bonnes++;oE.serie++;oE.serieMax=Math.max(oE.serieMax,oE.serie);}else oE.serie=0;
+  oSauver(st);
+  for(const b of $('o-touches').children){b.disabled=true;if(+b.dataset.pc===oE.pc)b.classList.add('bon');else if(!bon&&+b.dataset.pc===pc)b.classList.add('mauvais');}
+  $('o-fb').textContent=bon?'✔ Bravo, c\'est '+NOTES_NOMS[pc]+' !':'✘ C\'était '+NOTES_NOMS[oE.pc]+' (tu as répondu '+NOTES_NOMS[pc]+')';
+  $('o-fb').style.color=bon?'#3ddc84':'#ff6b6b';
+  if(!bon)oSon(oE.midi,0,1.2);
+  oE.n++;
+  oTimer=setTimeout(()=>{oE.n>=O_MANCHE?oFin():oQuestion();},bon?900:1900);
+}
+function oFin(){
+  const e=oE,st=oStock();st.meilleur=st.meilleur||{};
+  const record=e.bonnes>(st.meilleur[e.niv]||0);if(record)st.meilleur[e.niv]=e.bonnes;
+  oSauver(st);
+  oE=null;$('o-jeu').hidden=true;
+  oBilan('Manche terminée : '+e.bonnes+' / '+O_MANCHE+' · meilleure série : '+e.serieMax+(record?' · 🏆 nouveau record !':''));
+}
+function oArreter(){clearTimeout(oTimer);oE=null;if($('o-jeu'))$('o-jeu').hidden=true;}
+function oBilan(titre){
+  const st=oStock(),z=$('o-bilan');z.replaceChildren();
+  const ligne=(t,gras)=>{const d=document.createElement('div');d.textContent=t;if(gras)d.style.fontWeight='700';z.appendChild(d);};
+  if(titre)ligne(titre,true);
+  const m=st.meilleur||{},n=st.notes||{};
+  const rec=Object.keys(O_NIV).filter(k=>m[k]).map(k=>k+' '+m[k]+'/'+O_MANCHE);
+  if(rec.length)ligne('Meilleurs scores : '+rec.join(' · '));
+  const faibles=Object.keys(n).map(k=>({k:+k,ok:n[k][0],tot:n[k][1]})).filter(x=>x.tot>=3).sort((a,b)=>a.ok/a.tot-b.ok/b.tot).slice(0,3).filter(x=>x.ok/x.tot<.9);
+  if(faibles.length)ligne('À travailler : '+faibles.map(x=>NOTES_NOMS[x.k]+' ('+Math.round(100*x.ok/x.tot)+' %)').join(', '));
+}
+function oCommencer(){
+  oArreter();
+  const niv=$('o-niv').value;
+  oE={niv,n:0,bonnes:0,serie:0,serieMax:0,pc:-1,midi:60,repondu:false};
+  const z=$('o-touches');z.replaceChildren();
+  for(const pc of O_NIV[niv].notes){
+    const b=document.createElement('button');b.textContent=NOTES_NOMS[pc];b.dataset.pc=pc;
+    if(NOTES_NOMS[pc].includes('#'))b.classList.add('dieze');
+    b.onclick=()=>oRepondre(pc);z.appendChild(b);
+  }
+  $('o-bilan').replaceChildren();$('o-jeu').hidden=false;
+  oSon(60,0,.01); // réveille l'audio (geste de l'utilisateur)
+  oQuestion();
+}
+$('o-start').onclick=oCommencer;
+$('o-rejouer').onclick=oJouer;
+$('o-repere').onclick=()=>oSon(60,0,1);
+try{const nv=localStorage.getItem('kj_oniv');if(O_NIV[nv])$('o-niv').value=nv;}catch(e){}
+$('o-niv').onchange=()=>{try{localStorage.setItem('kj_oniv',$('o-niv').value);}catch(e){}};
 function page(nom){
   for(const b of document.querySelectorAll('nav button'))b.classList.toggle('actif',b.dataset.page===nom);
-  for(const x of ['chanter','biblio','top','duo'])$('p-'+x).hidden=x!==nom;
+  for(const x of ['chanter','biblio','top','duo','oreille'])$('p-'+x).hidden=x!==nom;
+  if(nom!=='oreille')oArreter();
+  if(nom==='oreille')oBilan();
   if(nom==='duo')rendreDuo();
   if(nom!=='chanter')terminer(false);
   if(nom==='biblio')bibliotheque();

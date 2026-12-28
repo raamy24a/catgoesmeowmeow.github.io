@@ -32,3 +32,8 @@ Aucun réglage de plus si Supabase est déjà configuré : le mode multi utilise
 - La chanson doit être dans la bibliothèque en ligne (pas un fichier local).
 - Si la connexion échoue : dans Supabase, **Project Settings → Realtime settings**, vérifiez que l'accès public (« Allow public access ») est activé.
 - Limites de l'offre gratuite : 100 messages par seconde et 200 connexions en même temps. À 5 joueurs ou plus, la voix des autres peut avoir jusqu'à 1 s de retard (pour rester sous la limite). L'hôte lance avec les joueurs prêts (2 minimum). En coopération, le bonus d'équipe demande au moins la moitié des joueurs en bonne justesse. Vérifie dans Supabase > Realtime > Settings que « Allow public access » est activé.
+
+
+## Garder Supabase éveillé (gratuit)
+Un projet Supabase gratuit est mis en pause après 7 jours de faible activité. Le fichier `.github/workflows/supabase-keepalive.yml` envoie une toute petite requête de lecture tous les 2 jours (GitHub Actions, gratuit). Pour le tester tout de suite : onglet **Actions** du dépôt → « Supabase keepalive » → **Run workflow**.
+Limite : GitHub désactive les tâches planifiées d'un dépôt public sans aucune activité pendant 60 jours ; si ça arrive, un message apparaît dans l'onglet Actions et un clic sur « Enable workflow » les relance (ou fais simplement un commit). Chaque visite du site compte aussi comme activité.
